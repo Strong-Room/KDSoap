@@ -155,7 +155,7 @@ static bool isInvalidCharRef(const QByteArray &charRef)
         return false;
     }
 
-    if (val != 0x9 && val != 0xa && val != 0xd && (val <= 0x20)) {
+    if (val != 0x9 && val != 0xa && val != 0xd && (val < 0x20)) {
         return true;
     }
 
@@ -164,25 +164,26 @@ static bool isInvalidCharRef(const QByteArray &charRef)
 
 static QByteArray handleNotWellFormedError(const QByteArray &data, qint64 offset)
 {
-    qint64 i = offset - 1; // offset is the char following the failing one
-    QByteArray dataCleanedUp;
-    QByteArray originalSequence;
-
-    while (i >= 0 && data.at(i) != '&') {
-        if (data.at(i) == '<') { // InvalidXML but not invalid characters related
-            return dataCleanedUp;
+    Q_UNUSED(offset); // characterOffset() is not a byte offset; scan instead
+    int i = 0;
+    while ((i = data.indexOf("&#", i)) != -1) {
+        const int end = data.indexOf(';', i);
+        if (end == -1) {
+            break;
         }
-
-        originalSequence.prepend(data.at(i));
-        i--;
+        if (end - i > 12) { // longest legal form is &#x10FFFF;
+            i += 2;
+            continue;
+        }
+        const QByteArray seq = data.mid(i, end - i + 1);
+        if (isInvalidCharRef(seq)) {
+            qWarning() << "found an invalid character sequence to remove:" << seq;
+            QByteArray dataCleanedUp = data;
+            return dataCleanedUp.replace(seq, "?");
+        }
+        i = end + 1;
     }
-
-    if (isInvalidCharRef(originalSequence)) {
-        qWarning() << "found an invalid character sequence to remove:" << QLatin1String(originalSequence.prepend('&').constData());
-        dataCleanedUp = data;
-        dataCleanedUp = dataCleanedUp.replace(originalSequence, "?");
-    }
-    return dataCleanedUp;
+    return QByteArray();
 }
 
 KDSoapMessageReader::XmlError KDSoapMessageReader::xmlToMessage(const QByteArray &data, KDSoapMessage *pMsg, QString *pMessageNamespace,
